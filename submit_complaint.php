@@ -6,6 +6,8 @@ if (($_SESSION['user']['role'] ?? '') !== 'student') {
 }
 
 $assets = $pdo->query("SELECT id, asset_tag, name, type, location, status FROM assets WHERE status != 'Retired' ORDER BY name ASC, asset_tag ASC")->fetchAll();
+$facilities = $pdo->query("SELECT id, name, type, block, location, status FROM facilities ORDER BY block ASC, name ASC")->fetchAll();
+$selectedFacilityId = (string)($_POST['facility_id'] ?? ($_GET['facility_id'] ?? ''));
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -15,10 +17,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $desc = trim($_POST['description'] ?? '');
     $assetIdRaw = trim($_POST['asset_id'] ?? '');
     $assetId = $assetIdRaw !== '' ? (int)$assetIdRaw : null;
+    $facilityIdRaw = trim($_POST['facility_id'] ?? '');
+    $facilityId = $facilityIdRaw !== '' ? (int)$facilityIdRaw : null;
     $image = null;
 
+    if ($facilityId !== null) {
+        $chkFac = $pdo->prepare('SELECT id, location FROM facilities WHERE id = ? LIMIT 1');
+        $chkFac->execute([$facilityId]);
+        $facRow = $chkFac->fetch();
+        if (!$facRow) {
+            $errors[] = 'Selected facility was not found.';
+        } elseif ($loc === '') {
+            $loc = (string)$facRow['location'];
+        }
+    }
+
     if (!$cat) $errors[] = 'Choose a category.';
-    if (!$loc) $errors[] = 'Enter the location.';
+    if (!$loc) $errors[] = 'Enter the location or choose a facility.';
     if (strlen($desc) < 10) $errors[] = 'Please describe the problem in at least 10 characters.';
 
     if ($assetId !== null) {
@@ -51,8 +66,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$errors) {
         $uid = (int)$_SESSION['user']['id'];
-        $st = $pdo->prepare('INSERT INTO complaints (user_id, category, location, description, image, asset_id) VALUES (?, ?, ?, ?, ?, ?)');
-        $st->execute([$uid, $cat, $loc, $desc, $image, $assetId]);
+        $st = $pdo->prepare('INSERT INTO complaints (user_id, category, location, description, image, asset_id, facility_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $st->execute([$uid, $cat, $loc, $desc, $image, $assetId, $facilityId]);
         $newId = (int)$pdo->lastInsertId();
 
         $hist = $pdo->prepare('INSERT INTO complaint_updates (complaint_id, user_id, old_status, new_status, note) VALUES (?, ?, NULL, ?, ?)');
@@ -110,12 +125,24 @@ include 'includes/header.php';
       <span>02</span>
       <div>
         <b>Where is it?</b>
-        <small>Be as specific as possible, and optionally link a campus asset.</small>
+        <small>Choose a campus facility (optional), specify the location, and optionally link an asset.</small>
       </div>
     </div>
-    <div class="update-grid">
+    <div class="update-grid update-grid-3">
+      <label>Facility <small class="muted">(optional)</small>
+        <select name="facility_id" id="facilitySelect">
+          <option value="">None / Other location</option>
+          <?php foreach ($facilities as $fac): ?>
+            <option value="<?= (int)$fac['id'] ?>"
+                    data-location="<?= e($fac['location']) ?>"
+                    <?= $selectedFacilityId === (string)$fac['id'] ? 'selected' : '' ?>>
+              <?= e($fac['name']) ?> (<?= e($fac['block']) ?> · <?= e($fac['status']) ?>)
+            </option>
+          <?php endforeach; ?>
+        </select>
+      </label>
       <label>Location
-        <input name="location" value="<?= e($_POST['location'] ?? '') ?>" required placeholder="e.g. Block B, Room 204">
+        <input name="location" id="locationInput" value="<?= e($_POST['location'] ?? '') ?>" placeholder="e.g. Block B, Room 204">
       </label>
       <label>Related asset <small class="muted">(optional)</small>
         <select name="asset_id">
@@ -165,5 +192,21 @@ include 'includes/header.php';
     <button class="btn btn-primary" type="submit">Submit complaint <span>→</span></button>
   </div>
 </form>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const fac = document.getElementById('facilitySelect');
+  const loc = document.getElementById('locationInput');
+  const syncLoc = () => {
+    if (!fac || !loc) return;
+    const opt = fac.options[fac.selectedIndex];
+    if (opt && opt.dataset.location && loc.value.trim() === '') {
+      loc.value = opt.dataset.location;
+    }
+  };
+  fac?.addEventListener('change', syncLoc);
+  syncLoc();
+});
+</script>
 
 <?php include 'includes/footer.php'; ?>

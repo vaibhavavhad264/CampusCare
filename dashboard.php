@@ -72,6 +72,8 @@ include 'includes/header.php';
             <span>•</span>
             <span><?= e($c['location']) ?></span>
             <span>•</span>
+            <span>By <?= e(reporter_label($c, $uid)) ?></span>
+            <span>•</span>
             <span><?= e(date('d M Y', strtotime($c['created_at']))) ?></span>
           </div>
         </div>

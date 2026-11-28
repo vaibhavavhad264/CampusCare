@@ -5,10 +5,15 @@ if (($_SESSION['user']['role'] ?? '') !== 'student') {
     redirect_by_role();
 }
 
+$uid = (int)$_SESSION['user']['id'];
 $q = trim($_GET['q'] ?? '');
 $status = trim($_GET['status'] ?? '');
-$sql = 'SELECT c.*, a.asset_tag, a.name AS asset_name FROM complaints c LEFT JOIN assets a ON a.id = c.asset_id WHERE c.user_id = ?';
-$args = [(int)$_SESSION['user']['id']];
+$sql = 'SELECT c.*, a.asset_tag, a.name AS asset_name, fac.name AS facility_name
+        FROM complaints c
+        LEFT JOIN assets a ON a.id = c.asset_id
+        LEFT JOIN facilities fac ON fac.id = c.facility_id
+        WHERE c.user_id = ?';
+$args = [$uid];
 
 if ($q !== '') {
     $sql .= ' AND (c.description LIKE ? OR c.location LIKE ? OR c.category LIKE ?)';
@@ -81,10 +86,16 @@ include 'includes/header.php';
           <span><?= e($c['category']) ?></span>
           <span>•</span>
           <span><?= e($c['location']) ?></span>
+          <?php if (!empty($c['facility_name'])): ?>
+            <span>•</span>
+            <span>🏛 <?= e($c['facility_name']) ?></span>
+          <?php endif; ?>
           <?php if (!empty($c['asset_tag'])): ?>
             <span>•</span>
             <span>Asset: <?= e($c['asset_tag']) ?></span>
           <?php endif; ?>
+          <span>•</span>
+          <span>By <?= e(reporter_label($c, $uid)) ?></span>
           <span>•</span>
           <span><?= e(date('d M Y, g:i A', strtotime($c['created_at']))) ?></span>
         </div>

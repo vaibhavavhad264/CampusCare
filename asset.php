@@ -62,9 +62,10 @@ $maintSt = $pdo->prepare('SELECT * FROM asset_maintenance WHERE asset_id = ? ORD
 $maintSt->execute([$id]);
 $maintenance = $maintSt->fetchAll();
 
-$compSt = $pdo->prepare('SELECT c.*, u.name AS student_name FROM complaints c JOIN users u ON u.id = c.user_id WHERE c.asset_id = ? ORDER BY c.created_at DESC');
+$compSt = $pdo->prepare('SELECT c.* FROM complaints c WHERE c.asset_id = ? ORDER BY c.created_at DESC');
 $compSt->execute([$id]);
 $linkedComplaints = $compSt->fetchAll();
+$viewerId = (int)$_SESSION['user']['id'];
 
 $page_title = $asset['asset_tag'] . ' · ' . $asset['name'];
 include 'includes/header.php';
@@ -212,7 +213,7 @@ include 'includes/header.php';
     <div class="data-table">
       <div class="tr th">
         <span>Complaint</span>
-        <span>Student</span>
+        <span>Reporter</span>
         <span>Priority</span>
         <span>Status</span>
         <span></span>
@@ -223,7 +224,7 @@ include 'includes/header.php';
             <b>#<?= (int)$lc['id'] ?></b>
             <small><?= e($lc['category']) ?> · <?= e(mb_strimwidth($lc['description'], 0, 44, '…')) ?></small>
           </span>
-          <span><?= e($lc['student_name']) ?></span>
+          <span><?= e(reporter_label($lc, $viewerId)) ?></span>
           <span><?= priority_badge($lc['priority']) ?></span>
           <span><?= status_badge($lc['status']) ?></span>
           <span class="chevron">›</span>

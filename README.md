@@ -35,20 +35,24 @@ CampusCare makes it easier for students to report campus problems, link issues t
 
 ### 🎓 Student Experience
 - 🔐 Self-registration restricted to the configured college email domain (`register.php`) and dedicated student sign-in (`login.php`)
-- 📝 Submit campus complaints with category, location, optional linked campus asset, and image upload
+- 🏛️ Browse campus facilities (`facilities.php`) with search, type filter, and "Available only" filter
+- 📝 Submit campus complaints with category, optional campus facility (auto-fills location), optional linked campus asset, and image upload
 - 🧭 5-stage progress tracking (`Pending → Assigned → In Progress → Resolved → Verified`) with activity timeline and mini-stepper
 - ⭐ Verify resolved complaints with a 1–5 star rating and feedback, or reopen with a reason if not fixed
+- 🔒 Anonymous reporting: only the student who filed a complaint sees their own name/email; admin, staff, and other students see `Anonymous #XXXX`
 - 🔔 In-app notification bell and full notification history
 
 ### 🧰 Staff Portal
 - 🔐 Dedicated staff sign-in (`staff_login.php`)
-- ⚒️ Assigned work queue (`staff.php`) showing priority, linked asset details, and status controls (`In Progress` / `Resolved`) with work notes
+- ⚒️ Assigned work queue (`staff.php`) showing priority, linked facility/asset details, and status controls (`In Progress` / `Resolved`) with work notes
+- 🔒 Resolved complaints are locked from staff/admin edits; only the reporting student can reopen them
 - 🛠️ Option to auto-log an asset maintenance record when resolving a linked complaint
 
 ### 🛡️ Admin Operations
 - 🔐 Dedicated admin sign-in (`admin_login.php`)
 - 📊 Admin dashboard (`admin.php`) with resolution metrics, student feedback average rating, and **Assets needing replacement** alerts
-- 📋 Complaint management (`manage_complaints.php`) with search, priority/status/category filters, Critical-first sorting, staff assignment dropdown, and priority setting
+- 📋 Complaint management (`manage_complaints.php`) with search, priority/status/category filters, Critical-first sorting, staff assignment dropdown, priority setting, and resolved-lock enforcement
+- 🏛️ Campus facilities management (`manage_facilities.php`) to add, edit, delete, and change facility status (`Available`, `Under Maintenance`, `Closed`)
 - 👥 Staff account management (`manage_staff.php`) to create and activate/deactivate staff accounts
 - ▣ Campus asset management (`assets.php`, `asset.php`) with maintenance logs and automatic replacement flagging
 - ⏰ Automatic SLA overdue notifications checked on admin page loads (`notifications.php`)
@@ -69,10 +73,9 @@ CampusCare makes it easier for students to report campus problems, link issues t
 4. Check `config.php` and verify the database credentials (`$host`, `$db`, `$user`, `$pass`) match your XAMPP MySQL setup.
 5. Open `http://localhost/campus-complaint-portal/` in your browser.
 
-### Upgrading an Existing v1 Database
-If you already have the original v1 `campus_complaint_portal` database imported:
-1. Open `http://localhost/phpmyadmin`, select `campus_complaint_portal`, and import **`migration_v2.sql`**.
-2. This alters `users` and `complaints`, creates `assets`, `complaint_updates`, `complaint_feedback`, `notifications`, and `asset_maintenance`, and adds the demo staff account without breaking existing data.
+### Upgrading an Existing Database
+- **From v1**: Import **`migration_v2.sql`** and then **`migration_v3.sql`** in `http://localhost/phpmyadmin` against `campus_complaint_portal`.
+- **From v2**: Import **`migration_v3.sql`** in `http://localhost/phpmyadmin` against `campus_complaint_portal` to add the `facilities` table, seed sample facilities, and add `complaints.facility_id`.
 
 ## 🔑 Demo Credentials
 
@@ -94,6 +97,7 @@ All configurable application constants live in **`config.php`**:
 | `SLA_HOURS` | `['Critical' => 24, 'High' => 48, 'Medium' => 96, 'Low' => 168]` | Hours before an unresolved complaint triggers an overdue admin notification |
 | `ASSET_REPLACEMENT_COMPLAINT_THRESHOLD` | `3` | Number of complaints within the window that flags an asset for replacement |
 | `ASSET_REPLACEMENT_DAYS` | `90` | Rolling day window used to count recurring asset complaints |
+| `ANONYMOUS_REPORTER_SALT` | `'campuscare_anon_v3_9f4a2c7e'` | Salt used by `reporter_label()` for stable pseudonymous `Anonymous #XXXX` IDs |
 
 ## 🗂️ Project Structure
 
@@ -117,19 +121,22 @@ campus-complaint-portal/
 ├── admin_login.php             # Admin sign-in
 ├── logout.php                  # Role-aware logout
 ├── dashboard.php               # Student dashboard
-├── submit_complaint.php        # Submit complaint (+ optional linked asset)
+├── facilities.php              # Campus facilities directory & availability filters
+├── submit_complaint.php        # Submit complaint (+ optional facility & asset)
 ├── my_complaints.php           # Student complaint list with 5-step indicator
-├── complaint.php               # Complaint details, timeline, verification, updates
+├── complaint.php               # Complaint details, timeline, verification, reopen, updates
 ├── staff.php                   # Staff assigned work queue & progress updates
 ├── admin.php                   # Admin dashboard, feedback summary, replacement alerts
 ├── manage_complaints.php       # Admin complaint operations & priority sorting
 ├── update_status.php           # Admin complaint status, priority & assignment handler
+├── manage_facilities.php       # Admin campus facilities CRUD & status management
 ├── manage_staff.php            # Admin staff account creation & activation toggle
 ├── assets.php                  # Admin asset list, search/filter & add/edit
 ├── asset.php                   # Admin asset details, maintenance logs & linked complaints
 ├── notifications.php           # Notification centre & history with pagination
 ├── config.php                  # PDO connection, constants & CSRF helpers
-├── database.sql                # Full fresh-install schema + seed accounts
-├── migration_v2.sql            # Upgrade script for existing v1 databases
+├── database.sql                # Full fresh-install schema + seed accounts & facilities
+├── migration_v2.sql            # Upgrade script for v1 -> v2
+├── migration_v3.sql            # Upgrade script for v2 -> v3 (facilities)
 └── README.md
 ```

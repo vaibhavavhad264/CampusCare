@@ -71,13 +71,16 @@ $brandHref = !empty($currentUser) ? dashboard_url_for_role($userRole) : 'login.p
           <a class="nav-item <?= $currentPage === 'dashboard.php' ? 'active' : '' ?>" href="dashboard.php">⌂ <span>Dashboard</span></a>
           <a class="nav-item <?= $currentPage === 'submit_complaint.php' ? 'active' : '' ?>" href="submit_complaint.php">＋ <span>Report Issue</span></a>
           <a class="nav-item <?= $currentPage === 'my_complaints.php' ? 'active' : '' ?>" href="my_complaints.php">▤ <span>My Complaints</span></a>
+          <a class="nav-item <?= $currentPage === 'facilities.php' ? 'active' : '' ?>" href="facilities.php">🏛 <span>Campus Facilities</span></a>
         <?php elseif ($userRole === 'staff'): ?>
           <a class="nav-item <?= $currentPage === 'staff.php' ? 'active' : '' ?>" href="staff.php">⚒ <span>Assigned Queue</span></a>
+          <a class="nav-item <?= $currentPage === 'facilities.php' ? 'active' : '' ?>" href="facilities.php">🏛 <span>Campus Facilities</span></a>
         <?php elseif ($userRole === 'admin'): ?>
           <a class="nav-item <?= $currentPage === 'admin.php' ? 'active' : '' ?>" href="admin.php">⌂ <span>Dashboard</span></a>
           <a class="nav-item <?= in_array($currentPage, ['manage_complaints.php', 'update_status.php'], true) ? 'active' : '' ?>" href="manage_complaints.php">▦ <span>Operations</span></a>
           <a class="nav-item <?= $currentPage === 'manage_staff.php' ? 'active' : '' ?>" href="manage_staff.php">👥 <span>Staff</span></a>
           <a class="nav-item <?= in_array($currentPage, ['assets.php', 'asset.php'], true) ? 'active' : '' ?>" href="assets.php">▣ <span>Assets</span></a>
+          <a class="nav-item <?= $currentPage === 'manage_facilities.php' ? 'active' : '' ?>" href="manage_facilities.php">🏛 <span>Facilities</span></a>
         <?php endif; ?>
         <a class="nav-item <?= $currentPage === 'notifications.php' ? 'active' : '' ?>" href="notifications.php">
           🔔 <span>Notifications</span>

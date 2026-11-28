@@ -2,24 +2,29 @@
 require_once 'includes/auth.php';
 require_admin();
 
+$viewerId = (int)$_SESSION['user']['id'];
 $q = trim($_GET['q'] ?? '');
 $status = trim($_GET['status'] ?? '');
 $category = trim($_GET['category'] ?? '');
 $priority = trim($_GET['priority'] ?? '');
 $sort = trim($_GET['sort'] ?? 'newest');
 
-$sql = 'SELECT c.*, u.name, u.email, s.name AS staff_name, s.department AS staff_department, a.asset_tag
+// Do NOT select student's name/email and do NOT allow searching by student name/email
+$sql = 'SELECT c.*,
+               s.name AS staff_name, s.department AS staff_department,
+               a.asset_tag,
+               fac.name AS facility_name, fac.block AS facility_block
         FROM complaints c
-        JOIN users u ON u.id = c.user_id
         LEFT JOIN users s ON s.id = c.assigned_staff_id
         LEFT JOIN assets a ON a.id = c.asset_id
+        LEFT JOIN facilities fac ON fac.id = c.facility_id
         WHERE 1=1';
 $args = [];
 
 if ($q !== '') {
-    $sql .= ' AND (c.description LIKE ? OR c.location LIKE ? OR c.category LIKE ? OR u.name LIKE ? OR s.name LIKE ? OR a.asset_tag LIKE ?)';
+    $sql .= ' AND (c.description LIKE ? OR c.location LIKE ? OR c.category LIKE ? OR s.name LIKE ? OR a.asset_tag LIKE ? OR fac.name LIKE ? OR fac.block LIKE ?)';
     $like = "%$q%";
-    $args = array_merge($args, [$like, $like, $like, $like, $like, $like]);
+    $args = array_merge($args, [$like, $like, $like, $like, $like, $like, $like]);
 }
 if ($status !== '') {
     $sql .= ' AND c.status = ?';
@@ -53,14 +58,14 @@ include 'includes/header.php';
   <div>
     <div class="eyebrow">OPERATIONS</div>
     <h1>Manage complaints</h1>
-    <p class="muted">Search, prioritize, assign staff, and update campus reports.</p>
+    <p class="muted">Search, prioritize, assign staff, and track campus reports.</p>
   </div>
 </div>
 
 <form class="filters filters-wrap" method="get">
   <div class="search-wrap">
     <span>⌕</span>
-    <input name="q" value="<?= e($q) ?>" placeholder="Search complaints, students, staff, locations...">
+    <input name="q" value="<?= e($q) ?>" placeholder="Search complaints, staff, facilities, locations...">
   </div>
   <select name="status">
     <option value="">All statuses</option>
@@ -97,21 +102,27 @@ include 'includes/header.php';
   <div class="data-table complaints-table">
     <div class="tr th">
       <span>Complaint</span>
-      <span>Student</span>
+      <span>Reporter</span>
       <span>Assigned Staff</span>
       <span>Priority</span>
       <span>Status</span>
       <span>Updated</span>
     </div>
     <?php foreach ($rows as $c): ?>
-      <?php $assignedDisplay = $c['staff_name'] ?: ($c['assigned_to'] ?: 'Unassigned'); ?>
+      <?php
+        $assignedDisplay = $c['staff_name'] ?: ($c['assigned_to'] ?: 'Unassigned');
+        $locked = is_complaint_locked($c);
+      ?>
       <a class="tr" href="complaint.php?id=<?= (int)$c['id'] ?>">
         <span>
           <b>#<?= e($c['id']) ?></b>
           <small><?= e($c['category']) ?> · <?= e(mb_strimwidth($c['description'], 0, 42, '…')) ?></small>
+          <?php if (!empty($c['facility_name'])): ?>
+            <small>🏛 <?= e($c['facility_name']) ?></small>
+          <?php endif; ?>
         </span>
         <span>
-          <b><?= e($c['name']) ?></b>
+          <b><?= e(reporter_label($c, $viewerId)) ?></b>
           <small><?= e($c['location']) ?></small>
         </span>
         <span>
@@ -125,7 +136,11 @@ include 'includes/header.php';
         <span><?= priority_badge($c['priority']) ?></span>
         <span>
           <div class="badge-group">
-            <?= status_badge($c['status']) ?>
+            <?php if ($locked): ?>
+              <span class="status locked">🔒 Resolved – locked</span>
+            <?php else: ?>
+              <?= status_badge($c['status']) ?>
+            <?php endif; ?>
             <?php if (!empty($c['verified_at'])): ?>
               <span class="status verified">Verified</span>
             <?php endif; ?>

@@ -3,18 +3,39 @@ require_once 'includes/auth.php';
 require_login();
 
 $id = (int)($_GET['id'] ?? 0);
-$st = $pdo->prepare("
-    SELECT c.*,
-           u.name, u.email,
-           s.name AS staff_name, s.department AS staff_department,
-           a.asset_tag, a.name AS asset_name, a.type AS asset_type, a.location AS asset_location, a.status AS asset_status
-    FROM complaints c
-    JOIN users u ON u.id = c.user_id
-    LEFT JOIN users s ON s.id = c.assigned_staff_id
-    LEFT JOIN assets a ON a.id = c.asset_id
-    WHERE c.id = ?
-    LIMIT 1
-");
+$role = $_SESSION['user']['role'] ?? '';
+$uid = (int)$_SESSION['user']['id'];
+
+// Never select the student's name or email for non-owners (admin / staff)
+if ($role === 'student') {
+    $st = $pdo->prepare("
+        SELECT c.*,
+               u.name, u.email,
+               s.name AS staff_name, s.department AS staff_department,
+               a.asset_tag, a.name AS asset_name, a.type AS asset_type, a.location AS asset_location, a.status AS asset_status,
+               fac.name AS facility_name, fac.type AS facility_type, fac.block AS facility_block, fac.location AS facility_location, fac.status AS facility_status
+        FROM complaints c
+        JOIN users u ON u.id = c.user_id
+        LEFT JOIN users s ON s.id = c.assigned_staff_id
+        LEFT JOIN assets a ON a.id = c.asset_id
+        LEFT JOIN facilities fac ON fac.id = c.facility_id
+        WHERE c.id = ?
+        LIMIT 1
+    ");
+} else {
+    $st = $pdo->prepare("
+        SELECT c.*,
+               s.name AS staff_name, s.department AS staff_department,
+               a.asset_tag, a.name AS asset_name, a.type AS asset_type, a.location AS asset_location, a.status AS asset_status,
+               fac.name AS facility_name, fac.type AS facility_type, fac.block AS facility_block, fac.location AS facility_location, fac.status AS facility_status
+        FROM complaints c
+        LEFT JOIN users s ON s.id = c.assigned_staff_id
+        LEFT JOIN assets a ON a.id = c.asset_id
+        LEFT JOIN facilities fac ON fac.id = c.facility_id
+        WHERE c.id = ?
+        LIMIT 1
+    ");
+}
 $st->execute([$id]);
 $c = $st->fetch();
 
@@ -22,9 +43,6 @@ if (!$c) {
     http_response_code(404);
     exit('Complaint not found.');
 }
-
-$role = $_SESSION['user']['role'] ?? '';
-$uid = (int)$_SESSION['user']['id'];
 
 if ($role === 'admin') {
     // Allowed
@@ -60,13 +78,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $fb = $pdo->prepare('INSERT INTO complaint_feedback (complaint_id, user_id, rating, comment) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE rating = VALUES(rating), comment = VALUES(comment)');
             $fb->execute([$id, $uid, $rating, $comment !== '' ? $comment : null]);
 
-            $logNote = "Verified as resolved by student (Rating: {$rating}/5)" . ($comment !== '' ? " — {$comment}" : '');
+            $logNote = "Verified as resolved (Rating: {$rating}/5)" . ($comment !== '' ? " — {$comment}" : '');
             $pdo->prepare('INSERT INTO complaint_updates (complaint_id, user_id, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)')
                 ->execute([$id, $uid, 'Resolved', 'Resolved', $logNote]);
 
             notify_admins(
                 $pdo,
-                "Student verified complaint #{$id} as resolved ({$rating}/5 stars).",
+                "Complaint #{$id} was verified as resolved ({$rating}/5 stars).",
                 $id,
                 'feedback'
             );
@@ -77,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'reopen') {
         if ($role !== 'student' || (int)$c['user_id'] !== $uid || $c['status'] !== 'Resolved' || !empty($c['verified_at'])) {
             http_response_code(403);
-            exit('Cannot reopen this complaint.');
+            exit('Only the student who filed this complaint can reopen it.');
         }
         $reason = trim($_POST['reopen_reason'] ?? '');
         if (mb_strlen($reason) < 3) {
@@ -85,20 +103,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $pdo->prepare("UPDATE complaints SET status = 'In Progress', verified_at = NULL WHERE id = ?")->execute([$id]);
             $pdo->prepare('INSERT INTO complaint_updates (complaint_id, user_id, old_status, new_status, note) VALUES (?, ?, ?, ?, ?)')
-                ->execute([$id, $uid, 'Resolved', 'In Progress', "Reopened by student: {$reason}"]);
+                ->execute([$id, $uid, 'Resolved', 'In Progress', "Reopened: {$reason}"]);
 
+            $anonLabel = reporter_label(['user_id' => $uid], 0);
             if (!empty($c['assigned_staff_id'])) {
                 notify(
                     $pdo,
                     (int)$c['assigned_staff_id'],
-                    "Complaint #{$id} was reopened by the student: {$reason}",
+                    "Complaint #{$id} was reopened by {$anonLabel}: {$reason}",
                     $id,
                     'reopen'
                 );
             }
             notify_admins(
                 $pdo,
-                "Complaint #{$id} was reopened by the student: {$reason}",
+                "Complaint #{$id} was reopened by {$anonLabel}: {$reason}",
                 $id,
                 'reopen'
             );
@@ -135,11 +154,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$updatesSt = $pdo->prepare('SELECT cu.*, u.name AS actor_name, u.role AS actor_role FROM complaint_updates cu JOIN users u ON u.id = cu.user_id WHERE cu.complaint_id = ? ORDER BY cu.created_at DESC, cu.id DESC');
-$updatesSt->execute([$id]);
+$updatesSt = $pdo->prepare("
+    SELECT cu.id, cu.complaint_id, cu.user_id, cu.old_status, cu.new_status, cu.note, cu.created_at,
+           u.role AS actor_role,
+           CASE WHEN u.role = 'student' AND cu.user_id != ? THEN NULL ELSE u.name END AS actor_name
+    FROM complaint_updates cu
+    JOIN users u ON u.id = cu.user_id
+    WHERE cu.complaint_id = ?
+    ORDER BY cu.created_at DESC, cu.id DESC
+");
+$updatesSt->execute([$uid, $id]);
 $history = $updatesSt->fetchAll();
 
-$fbSt = $pdo->prepare('SELECT cf.*, u.name AS student_name FROM complaint_feedback cf JOIN users u ON u.id = cf.user_id WHERE cf.complaint_id = ? LIMIT 1');
+$fbSt = $pdo->prepare('SELECT cf.id, cf.complaint_id, cf.user_id, cf.rating, cf.comment, cf.created_at FROM complaint_feedback cf WHERE cf.complaint_id = ? LIMIT 1');
 $fbSt->execute([$id]);
 $feedback = $fbSt->fetch();
 
@@ -150,8 +177,10 @@ if (!empty($c['asset_id'])) {
     $hasMaintenance = (bool)$mChk->fetch();
 }
 
+$locked = is_complaint_locked($c);
+
 $staffOptions = [];
-if ($role === 'admin') {
+if ($role === 'admin' && !$locked) {
     $staffOptions = $pdo->prepare("SELECT id, name, department, is_active FROM users WHERE role = 'staff' AND (is_active = 1 OR id = ?) ORDER BY is_active DESC, name ASC");
     $staffOptions->execute([(int)($c['assigned_staff_id'] ?? 0)]);
     $staffOptions = $staffOptions->fetchAll();
@@ -165,6 +194,7 @@ $backUrl = $role === 'admin' ? 'manage_complaints.php' : ($role === 'staff' ? 's
 $assignedDisplay = $c['staff_name']
     ? $c['staff_name'] . (!empty($c['staff_department']) ? ' (' . $c['staff_department'] . ')' : '')
     : ($c['assigned_to'] ?: null);
+$isOwner = ((int)$c['user_id'] === $uid);
 
 $page_title = 'Complaint #' . $c['id'];
 include 'includes/header.php';
@@ -180,6 +210,9 @@ include 'includes/header.php';
     <div class="badge-group">
       <?= priority_badge($c['priority']) ?>
       <?= status_badge($c['status']) ?>
+      <?php if ($locked && in_array($role, ['admin', 'staff'], true)): ?>
+        <span class="status locked">🔒 Resolved – locked</span>
+      <?php endif; ?>
       <?php if ($isVerified): ?>
         <span class="status verified">Verified</span>
       <?php endif; ?>
@@ -238,6 +271,13 @@ include 'includes/header.php';
       <?php else: ?>
         <div class="history-list">
           <?php foreach ($history as $h): ?>
+            <?php
+              if ($h['actor_role'] === 'student' && (int)$h['user_id'] !== $uid) {
+                  $actorDisplay = reporter_label(['user_id' => $h['user_id']], $uid);
+              } else {
+                  $actorDisplay = (string)$h['actor_name'];
+              }
+            ?>
             <div class="history-item">
               <div class="history-top">
                 <div class="history-transition">
@@ -251,7 +291,7 @@ include 'includes/header.php';
               <?php if (!empty($h['note'])): ?>
                 <p class="history-note"><?= nl2br(e($h['note'])) ?></p>
               <?php endif; ?>
-              <div class="history-actor muted">by <?= e($h['actor_name']) ?> (<?= e(ucfirst($h['actor_role'])) ?>)</div>
+              <div class="history-actor muted">by <?= e($actorDisplay) ?> (<?= e(ucfirst($h['actor_role'])) ?>)</div>
             </div>
           <?php endforeach; ?>
         </div>
@@ -265,10 +305,22 @@ include 'includes/header.php';
       <dt>Category</dt><dd><?= e($c['category']) ?></dd>
       <dt>Location</dt><dd><?= e($c['location']) ?></dd>
       <dt>Priority</dt><dd><?= priority_badge($c['priority']) ?></dd>
-      <dt>Reported by</dt><dd><?= e($c['name']) ?></dd>
-      <dt>Email</dt><dd><?= e($c['email']) ?></dd>
+      <dt>Reported by</dt><dd><?= e(reporter_label($c, $uid)) ?></dd>
+      <?php if ($isOwner && !empty($c['email'])): ?>
+        <dt>Email</dt><dd><?= e($c['email']) ?></dd>
+      <?php endif; ?>
       <?php if ($assignedDisplay): ?>
         <dt>Assigned to</dt><dd><?= e($assignedDisplay) ?></dd>
+      <?php endif; ?>
+      <?php if (!empty($c['facility_id'])): ?>
+        <dt>Facility</dt>
+        <dd>
+          <div><?= e($c['facility_name']) ?></div>
+          <div class="muted" style="font-weight:400;font-size:11px;margin:2px 0 4px;">
+            <?= e($c['facility_type']) ?> · <?= e($c['facility_block']) ?>
+          </div>
+          <?= status_badge($c['facility_status']) ?>
+        </dd>
       <?php endif; ?>
       <?php if (!empty($c['asset_id'])): ?>
         <dt>Linked asset</dt>
@@ -308,7 +360,7 @@ include 'includes/header.php';
   <section class="detail-card feedback-display-card">
     <div class="feedback-head">
       <div>
-        <div class="eyebrow">STUDENT VERIFICATION FEEDBACK</div>
+        <div class="eyebrow">VERIFICATION FEEDBACK · <?= e(reporter_label(['user_id' => $feedback['user_id'], 'name' => $c['name'] ?? ''], $uid)) ?></div>
         <h2>Resolution confirmed</h2>
       </div>
       <div class="star-display" aria-label="<?= (int)$feedback['rating'] ?> out of 5 stars">
@@ -326,7 +378,7 @@ include 'includes/header.php';
   </section>
 <?php endif; ?>
 
-<?php if ($role === 'student' && (int)$c['user_id'] === $uid && $c['status'] === 'Resolved' && !$isVerified): ?>
+<?php if ($role === 'student' && $isOwner && $c['status'] === 'Resolved' && !$isVerified): ?>
   <section class="detail-card verify-card">
     <div class="eyebrow">ACTION REQUIRED</div>
     <h2>Verify resolution</h2>
@@ -391,79 +443,97 @@ include 'includes/header.php';
 <?php endif; ?>
 
 <?php if ($role === 'admin'): ?>
-  <section class="detail-card admin-update">
-    <h2>Update complaint</h2>
-    <form method="post" action="update_status.php">
-      <?= csrf_field() ?>
-      <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
-      <div class="update-grid update-grid-3">
-        <label>Status
-          <select name="status">
-            <?php foreach (['Pending', 'Assigned', 'In Progress', 'Resolved'] as $s): ?>
-              <option value="<?= e($s) ?>" <?= $c['status'] === $s ? 'selected' : '' ?>><?= e($s) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </label>
-        <label>Priority
-          <select name="priority">
-            <?php foreach (['Low', 'Medium', 'High', 'Critical'] as $p): ?>
-              <option value="<?= e($p) ?>" <?= $c['priority'] === $p ? 'selected' : '' ?>><?= e($p) ?></option>
-            <?php endforeach; ?>
-          </select>
-        </label>
-        <label>Assigned staff
-          <select name="assigned_staff_id">
-            <option value="">Unassigned</option>
-            <?php foreach ($staffOptions as $stf): ?>
-              <option value="<?= (int)$stf['id'] ?>" <?= (int)($c['assigned_staff_id'] ?? 0) === (int)$stf['id'] ? 'selected' : '' ?>>
-                <?= e($stf['name']) ?><?= !empty($stf['department']) ? ' (' . e($stf['department']) . ')' : '' ?><?= !(int)$stf['is_active'] ? ' [Inactive]' : '' ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-          <?php if (empty($c['assigned_staff_id']) && !empty($c['assigned_to'])): ?>
-            <small class="muted">Legacy assignment: <?= e($c['assigned_to']) ?></small>
-          <?php endif; ?>
-        </label>
+  <?php if ($locked): ?>
+    <section class="detail-card admin-update locked-card">
+      <div class="locked-notice">
+        <span class="status locked">🔒 Resolved – locked</span>
+        <span class="muted">This complaint is Resolved and locked. Administrators cannot edit or reopen a resolved complaint; only the reporting student can reopen it.</span>
       </div>
-      <label>Internal / resolution note
-        <textarea name="admin_note" rows="4" placeholder="Add an update for the student..."><?= e($c['admin_note'] ?? '') ?></textarea>
-      </label>
-      <?php if (!empty($c['asset_id']) && !$hasMaintenance): ?>
-        <label class="checkbox-row" style="margin-top:12px;">
-          <input type="checkbox" name="log_maintenance" value="1" checked>
-          <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
+    </section>
+  <?php else: ?>
+    <section class="detail-card admin-update">
+      <h2>Update complaint</h2>
+      <form method="post" action="update_status.php">
+        <?= csrf_field() ?>
+        <input type="hidden" name="id" value="<?= (int)$c['id'] ?>">
+        <div class="update-grid update-grid-3">
+          <label>Status
+            <select name="status">
+              <?php foreach (['Pending', 'Assigned', 'In Progress', 'Resolved'] as $s): ?>
+                <option value="<?= e($s) ?>" <?= $c['status'] === $s ? 'selected' : '' ?>><?= e($s) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label>Priority
+            <select name="priority">
+              <?php foreach (['Low', 'Medium', 'High', 'Critical'] as $p): ?>
+                <option value="<?= e($p) ?>" <?= $c['priority'] === $p ? 'selected' : '' ?>><?= e($p) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label>Assigned staff
+            <select name="assigned_staff_id">
+              <option value="">Unassigned</option>
+              <?php foreach ($staffOptions as $stf): ?>
+                <option value="<?= (int)$stf['id'] ?>" <?= (int)($c['assigned_staff_id'] ?? 0) === (int)$stf['id'] ? 'selected' : '' ?>>
+                  <?= e($stf['name']) ?><?= !empty($stf['department']) ? ' (' . e($stf['department']) . ')' : '' ?><?= !(int)$stf['is_active'] ? ' [Inactive]' : '' ?>
+                </option>
+              <?php endforeach; ?>
+            </select>
+            <?php if (empty($c['assigned_staff_id']) && !empty($c['assigned_to'])): ?>
+              <small class="muted">Legacy assignment: <?= e($c['assigned_to']) ?></small>
+            <?php endif; ?>
+          </label>
+        </div>
+        <label>Internal / resolution note
+          <textarea name="admin_note" rows="4" placeholder="Add an update for the student..."><?= e($c['admin_note'] ?? '') ?></textarea>
         </label>
-      <?php endif; ?>
-      <button class="btn btn-primary save-update-btn" type="submit">Save update</button>
-    </form>
-  </section>
+        <?php if (!empty($c['asset_id']) && !$hasMaintenance): ?>
+          <label class="checkbox-row" style="margin-top:12px;">
+            <input type="checkbox" name="log_maintenance" value="1" checked>
+            <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
+          </label>
+        <?php endif; ?>
+        <button class="btn btn-primary save-update-btn" type="submit">Save update</button>
+      </form>
+    </section>
+  <?php endif; ?>
 <?php elseif ($role === 'staff'): ?>
-  <section class="detail-card admin-update">
-    <h2>Staff progress update</h2>
-    <form method="post" action="staff.php">
-      <?= csrf_field() ?>
-      <input type="hidden" name="complaint_id" value="<?= (int)$c['id'] ?>">
-      <input type="hidden" name="redirect_to" value="complaint">
-      <div class="update-grid">
-        <label>Status
-          <select name="status">
-            <option value="In Progress" <?= $c['status'] === 'In Progress' ? 'selected' : '' ?>>In Progress</option>
-            <option value="Resolved" <?= $c['status'] === 'Resolved' ? 'selected' : '' ?>>Resolved</option>
-          </select>
-        </label>
-        <label>Work note
-          <input type="text" name="note" placeholder="Add a progress or resolution note...">
-        </label>
+  <?php if ($locked): ?>
+    <section class="detail-card admin-update locked-card">
+      <div class="locked-notice">
+        <span class="status locked">🔒 Resolved – locked</span>
+        <span class="muted">This complaint is Resolved and locked. Staff cannot edit or reopen a resolved complaint; only the reporting student can reopen it.</span>
       </div>
-      <?php if (!empty($c['asset_id']) && !$hasMaintenance): ?>
-        <label class="checkbox-row" style="margin-top:10px;">
-          <input type="checkbox" name="log_maintenance" value="1" checked>
-          <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
-        </label>
-      <?php endif; ?>
-      <button class="btn btn-primary save-update-btn" type="submit">Save work update</button>
-    </form>
-  </section>
+    </section>
+  <?php else: ?>
+    <section class="detail-card admin-update">
+      <h2>Staff progress update</h2>
+      <form method="post" action="staff.php">
+        <?= csrf_field() ?>
+        <input type="hidden" name="complaint_id" value="<?= (int)$c['id'] ?>">
+        <input type="hidden" name="redirect_to" value="complaint">
+        <div class="update-grid">
+          <label>Status
+            <select name="status">
+              <option value="In Progress" <?= $c['status'] === 'In Progress' ? 'selected' : '' ?>>In Progress</option>
+              <option value="Resolved" <?= $c['status'] === 'Resolved' ? 'selected' : '' ?>>Resolved</option>
+            </select>
+          </label>
+          <label>Work note
+            <input type="text" name="note" placeholder="Add a progress or resolution note...">
+          </label>
+        </div>
+        <?php if (!empty($c['asset_id']) && !$hasMaintenance): ?>
+          <label class="checkbox-row" style="margin-top:10px;">
+            <input type="checkbox" name="log_maintenance" value="1" checked>
+            <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
+          </label>
+        <?php endif; ?>
+        <button class="btn btn-primary save-update-btn" type="submit">Save work update</button>
+      </form>
+    </section>
+  <?php endif; ?>
 <?php endif; ?>
 
 <?php if (isset($_GET['created'])): ?>

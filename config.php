@@ -16,6 +16,7 @@ define('SLA_HOURS', [
 ]);
 define('ASSET_REPLACEMENT_COMPLAINT_THRESHOLD', 3);
 define('ASSET_REPLACEMENT_DAYS', 90);
+define('ANONYMOUS_REPORTER_SALT', 'campuscare_anon_v3_9f4a2c7e');
 
 $dsn = "mysql:host=$host;dbname=$db;charset=$charset";
 $options = [

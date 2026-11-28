@@ -11,18 +11,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $newStatus = $_POST['status'] ?? '';
     $note = trim($_POST['note'] ?? '');
 
+    $st = $pdo->prepare('SELECT * FROM complaints WHERE id = ? AND assigned_staff_id = ? LIMIT 1');
+    $st->execute([$cid, $staffId]);
+    $c = $st->fetch();
+
+    if (!$c) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+
+    if (is_complaint_locked($c)) {
+        http_response_code(403);
+        exit('This complaint is Resolved and locked. Staff cannot edit or reopen a resolved complaint; only the reporting student can reopen it.');
+    }
+
     if (!in_array($newStatus, ['In Progress', 'Resolved'], true)) {
         $error = 'Invalid status selected. Staff can update complaints to In Progress or Resolved.';
     } else {
-        $st = $pdo->prepare('SELECT * FROM complaints WHERE id = ? AND assigned_staff_id = ? LIMIT 1');
-        $st->execute([$cid, $staffId]);
-        $c = $st->fetch();
-
-        if (!$c) {
-            http_response_code(403);
-            exit('Access denied.');
-        }
-
         $oldStatus = $c['status'];
         $updateNote = $note !== '' ? $note : $c['admin_note'];
 
@@ -73,11 +78,12 @@ foreach (['Assigned', 'In Progress', 'Resolved'] as $s) {
     $stats[$s] = (int)$q->fetch()['c'];
 }
 
-$sql = "SELECT c.*, u.name AS student_name, u.email AS student_email,
-               a.asset_tag, a.name AS asset_name, a.type AS asset_type, a.location AS asset_location, a.status AS asset_status
+$sql = "SELECT c.*,
+               a.asset_tag, a.name AS asset_name, a.type AS asset_type, a.location AS asset_location, a.status AS asset_status,
+               fac.name AS facility_name, fac.type AS facility_type, fac.block AS facility_block, fac.status AS facility_status
         FROM complaints c
-        JOIN users u ON u.id = c.user_id
         LEFT JOIN assets a ON a.id = c.asset_id
+        LEFT JOIN facilities fac ON fac.id = c.facility_id
         WHERE c.assigned_staff_id = ?";
 $args = [$staffId];
 if ($statusFilter !== '') {
@@ -96,7 +102,7 @@ include 'includes/header.php';
   <div>
     <div class="eyebrow">STAFF WORKSPACE<?= !empty($_SESSION['user']['department']) ? ' · ' . e(strtoupper($_SESSION['user']['department'])) : '' ?></div>
     <h1>Assigned work queue</h1>
-    <p class="muted">Update progress, record work notes, and view linked campus assets.</p>
+    <p class="muted">Update progress, record work notes, and view linked campus facilities and assets.</p>
   </div>
 </div>
 
@@ -144,6 +150,7 @@ include 'includes/header.php';
 <?php else: ?>
   <div class="staff-queue">
     <?php foreach ($assigned as $c): ?>
+      <?php $locked = is_complaint_locked($c); ?>
       <article class="detail-card staff-card">
         <div class="staff-card-head">
           <div>
@@ -151,6 +158,9 @@ include 'includes/header.php';
               <span class="eyebrow">#<?= (int)$c['id'] ?> · <?= e($c['category']) ?></span>
               <?= priority_badge($c['priority']) ?>
               <?= status_badge($c['status']) ?>
+              <?php if ($locked): ?>
+                <span class="status locked">🔒 Resolved – locked</span>
+              <?php endif; ?>
               <?php if (!empty($c['verified_at'])): ?>
                 <span class="status verified">Verified</span>
               <?php endif; ?>
@@ -159,13 +169,22 @@ include 'includes/header.php';
             <div class="complaint-meta">
               <span>📍 <?= e($c['location']) ?></span>
               <span>•</span>
-              <span>Reported by <?= e($c['student_name']) ?></span>
+              <span>Reported by <?= e(reporter_label($c, $staffId)) ?></span>
               <span>•</span>
               <span><?= e(date('d M Y, g:i A', strtotime($c['created_at']))) ?></span>
             </div>
           </div>
           <a href="complaint.php?id=<?= (int)$c['id'] ?>" class="btn btn-ghost btn-small">Full timeline →</a>
         </div>
+
+        <?php if (!empty($c['facility_id'])): ?>
+          <div class="linked-asset-pill">
+            <strong>Facility:</strong>
+            <span><?= e($c['facility_name']) ?></span>
+            <span class="muted">(<?= e($c['facility_type']) ?> · <?= e($c['facility_block']) ?>)</span>
+            <?= status_badge($c['facility_status']) ?>
+          </div>
+        <?php endif; ?>
 
         <?php if (!empty($c['asset_id'])): ?>
           <div class="linked-asset-pill">
@@ -181,30 +200,37 @@ include 'includes/header.php';
           </div>
         <?php endif; ?>
 
-        <form method="post" class="staff-update-form">
-          <?= csrf_field() ?>
-          <input type="hidden" name="complaint_id" value="<?= (int)$c['id'] ?>">
-          <div class="update-grid">
-            <label>Update status
-              <select name="status">
-                <option value="In Progress" <?= $c['status'] === 'In Progress' ? 'selected' : '' ?>>In Progress</option>
-                <option value="Resolved" <?= $c['status'] === 'Resolved' ? 'selected' : '' ?>>Resolved</option>
-              </select>
-            </label>
-            <label>Work note
-              <input type="text" name="note" placeholder="Describe work done or next steps...">
-            </label>
+        <?php if ($locked): ?>
+          <div class="locked-notice">
+            <span class="status locked">🔒 Resolved – locked</span>
+            <span class="muted">Resolved complaints cannot be edited or reopened by staff.</span>
           </div>
-          <?php if (!empty($c['asset_id'])): ?>
-            <label class="checkbox-row">
-              <input type="checkbox" name="log_maintenance" value="1" checked>
-              <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
-            </label>
-          <?php endif; ?>
-          <div class="staff-form-actions">
-            <button type="submit" class="btn btn-primary btn-small">Save progress</button>
-          </div>
-        </form>
+        <?php else: ?>
+          <form method="post" class="staff-update-form">
+            <?= csrf_field() ?>
+            <input type="hidden" name="complaint_id" value="<?= (int)$c['id'] ?>">
+            <div class="update-grid">
+              <label>Update status
+                <select name="status">
+                  <option value="In Progress" <?= $c['status'] === 'In Progress' ? 'selected' : '' ?>>In Progress</option>
+                  <option value="Resolved" <?= $c['status'] === 'Resolved' ? 'selected' : '' ?>>Resolved</option>
+                </select>
+              </label>
+              <label>Work note
+                <input type="text" name="note" placeholder="Describe work done or next steps...">
+              </label>
+            </div>
+            <?php if (!empty($c['asset_id'])): ?>
+              <label class="checkbox-row">
+                <input type="checkbox" name="log_maintenance" value="1" checked>
+                <span>If marked Resolved, auto-log maintenance record for <?= e($c['asset_tag']) ?></span>
+              </label>
+            <?php endif; ?>
+            <div class="staff-form-actions">
+              <button type="submit" class="btn btn-primary btn-small">Save progress</button>
+            </div>
+          </form>
+        <?php endif; ?>
       </article>
     <?php endforeach; ?>
   </div>

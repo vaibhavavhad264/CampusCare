@@ -3,6 +3,7 @@ require_once 'includes/auth.php';
 require_once 'includes/assets.php';
 require_admin();
 
+$viewerId = (int)$_SESSION['user']['id'];
 $counts = [];
 foreach (['Pending', 'Assigned', 'In Progress', 'Resolved'] as $s) {
     $q = $pdo->prepare('SELECT COUNT(*) c FROM complaints WHERE status = ?');
@@ -11,17 +12,24 @@ foreach (['Pending', 'Assigned', 'In Progress', 'Resolved'] as $s) {
 }
 $total = array_sum($counts);
 
-$recent = $pdo->query('SELECT c.*, u.name FROM complaints c JOIN users u ON u.id = c.user_id ORDER BY c.created_at DESC LIMIT 8')->fetchAll();
+// Do not select reporter name/email for admin
+$recent = $pdo->query('
+    SELECT c.*, fac.name AS facility_name
+    FROM complaints c
+    LEFT JOIN facilities fac ON fac.id = c.facility_id
+    ORDER BY c.created_at DESC
+    LIMIT 8
+')->fetchAll();
 
 $fbStats = $pdo->query('SELECT COUNT(*) AS cnt, AVG(rating) AS avg_rating FROM complaint_feedback')->fetch();
 $fbCount = (int)($fbStats['cnt'] ?? 0);
 $avgRating = $fbCount > 0 ? round((float)$fbStats['avg_rating'], 1) : 0.0;
 
 $recentFeedback = $pdo->query('
-    SELECT cf.*, c.category, c.location, u.name AS student_name
+    SELECT cf.id, cf.complaint_id, cf.user_id, cf.rating, cf.comment, cf.created_at,
+           c.category, c.location
     FROM complaint_feedback cf
     JOIN complaints c ON c.id = cf.complaint_id
-    JOIN users u ON u.id = cf.user_id
     ORDER BY cf.created_at DESC
     LIMIT 5
 ')->fetchAll();
@@ -129,7 +137,7 @@ include 'includes/header.php';
                 <b>#<?= (int)$fb['complaint_id'] ?> · <?= e($fb['category']) ?></b>
                 <span class="star-pill">★ <?= (int)$fb['rating'] ?>/5</span>
               </div>
-              <small class="muted"><?= e($fb['student_name']) ?> · <?= e($fb['location']) ?></small>
+              <small class="muted"><?= e(reporter_label($fb, $viewerId)) ?> · <?= e($fb['location']) ?></small>
               <?php if (!empty($fb['comment'])): ?>
                 <p class="panel-comment">"<?= e(mb_strimwidth($fb['comment'], 0, 90, '…')) ?>"</p>
               <?php endif; ?>
@@ -154,7 +162,7 @@ include 'includes/header.php';
   <div class="data-table">
     <div class="tr th">
       <span>Complaint</span>
-      <span>Student</span>
+      <span>Reporter</span>
       <span>Location</span>
       <span>Priority & Status</span>
       <span></span>
@@ -165,8 +173,13 @@ include 'includes/header.php';
           <b>#<?= e($c['id']) ?></b>
           <small><?= e($c['category']) ?> · <?= e(mb_strimwidth($c['description'], 0, 40, '…')) ?></small>
         </span>
-        <span><?= e($c['name']) ?></span>
-        <span><?= e($c['location']) ?></span>
+        <span><?= e(reporter_label($c, $viewerId)) ?></span>
+        <span>
+          <?= e($c['location']) ?>
+          <?php if (!empty($c['facility_name'])): ?>
+            <small>🏛 <?= e($c['facility_name']) ?></small>
+          <?php endif; ?>
+        </span>
         <span>
           <div class="badge-group">
             <?= priority_badge($c['priority']) ?>

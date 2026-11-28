@@ -26,6 +26,19 @@ CREATE TABLE IF NOT EXISTS assets (
   INDEX idx_asset_status (status)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS facilities (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  type ENUM('Classroom','Laboratory','Library','Hostel','Canteen','Washroom','Sports','Auditorium','Parking','Other') NOT NULL DEFAULT 'Other',
+  block VARCHAR(80) NOT NULL,
+  location VARCHAR(190) NOT NULL,
+  description TEXT NULL,
+  status ENUM('Available','Under Maintenance','Closed') NOT NULL DEFAULT 'Available',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_facility_type (type),
+  INDEX idx_facility_status (status)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS complaints (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id INT UNSIGNED NOT NULL,
@@ -38,6 +51,7 @@ CREATE TABLE IF NOT EXISTS complaints (
   assigned_to VARCHAR(120) NULL,
   assigned_staff_id INT UNSIGNED NULL,
   asset_id INT UNSIGNED NULL,
+  facility_id INT UNSIGNED NULL,
   admin_note TEXT NULL,
   verified_at TIMESTAMP NULL DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -45,12 +59,14 @@ CREATE TABLE IF NOT EXISTS complaints (
   CONSTRAINT fk_complaint_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_complaint_staff FOREIGN KEY (assigned_staff_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_complaint_asset FOREIGN KEY (asset_id) REFERENCES assets(id) ON DELETE SET NULL,
+  CONSTRAINT fk_complaint_facility FOREIGN KEY (facility_id) REFERENCES facilities(id) ON DELETE SET NULL,
   INDEX idx_status (status),
   INDEX idx_priority (priority),
   INDEX idx_category (category),
   INDEX idx_created (created_at),
   INDEX idx_assigned_staff (assigned_staff_id),
-  INDEX idx_asset (asset_id)
+  INDEX idx_asset (asset_id),
+  INDEX idx_facility (facility_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS complaint_updates (
@@ -111,3 +127,15 @@ INSERT INTO users (name, email, password, role, department, is_active) VALUES
 ('Maintenance Staff', 'staff@campus.edu', '$2y$12$TUEcwI5z.0cR4AhfB/wyROl32TtnjZ0uNA3n.YILaQFNUmvHibBs6', 'staff', 'Facilities & Maintenance', 1),
 ('Campus Administrator', 'admin@campus.local', '$2y$12$Z7AdW7XahmI2OYYXpogzNOp06dLV9pOyTiA72eCpHbbgJiHJiURca', 'admin', 'Administration', 1)
 ON DUPLICATE KEY UPDATE email = email;
+
+-- Demo campus facilities
+INSERT INTO facilities (name, type, block, location, description, status)
+SELECT * FROM (
+  SELECT 'Main Lecture Hall 101' AS name, 'Classroom' AS type, 'Block A' AS block, 'Block A, 1st Floor, Room 101' AS location, 'Smart classroom with projector and 120-seat capacity.' AS description, 'Available' AS status
+  UNION ALL SELECT 'Computer Systems Lab 2', 'Laboratory', 'Block B', 'Block B, 2nd Floor, Lab 204', '60-workstation Linux and Windows programming lab.', 'Available'
+  UNION ALL SELECT 'Central Reference Library', 'Library', 'Central Wing', 'Central Wing, Ground & 1st Floor', 'Quiet study zones, group pods, and digital catalog kiosks.', 'Available'
+  UNION ALL SELECT 'North Campus Hostel - Wing C', 'Hostel', 'Hostel North', 'North Campus, Wing C', 'Student residential block with common room and laundry.', 'Under Maintenance'
+  UNION ALL SELECT 'Student Union Canteen', 'Canteen', 'Student Center', 'Student Center, Ground Floor', 'Main dining court and coffee counter.', 'Available'
+  UNION ALL SELECT 'Indoor Badminton & Gym Court', 'Sports', 'Sports Complex', 'Sports Complex, East Hall', 'Indoor courts currently undergoing floor resurfacing.', 'Closed'
+) AS seed
+WHERE NOT EXISTS (SELECT 1 FROM facilities LIMIT 1);

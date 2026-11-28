@@ -74,3 +74,25 @@ function priority_badge($p) {
     $cls = strtolower(trim($p));
     return '<span class="priority ' . e($cls) . '">' . e($p) . '</span>';
 }
+
+function reporter_label(array $c, int $viewerId): string {
+    $ownerId = (int)($c['user_id'] ?? 0);
+    if ($viewerId > 0 && $ownerId === $viewerId) {
+        if (!empty($c['name'])) {
+            return (string)$c['name'];
+        }
+        if (!empty($c['student_name'])) {
+            return (string)$c['student_name'];
+        }
+        if (!empty($_SESSION['user']['id']) && (int)$_SESSION['user']['id'] === $viewerId && !empty($_SESSION['user']['name'])) {
+            return (string)$_SESSION['user']['name'];
+        }
+        return 'You';
+    }
+    $hash = strtoupper(substr(hash_hmac('sha256', (string)$ownerId, ANONYMOUS_REPORTER_SALT), 0, 4));
+    return 'Anonymous #' . $hash;
+}
+
+function is_complaint_locked(array $c): bool {
+    return ($c['status'] ?? '') === 'Resolved';
+}

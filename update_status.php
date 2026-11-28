@@ -19,6 +19,11 @@ if (!$c) {
     exit('Complaint not found.');
 }
 
+if (is_complaint_locked($c)) {
+    http_response_code(403);
+    exit('This complaint is Resolved and locked. Administrators cannot edit or reopen a resolved complaint; only the reporting student can reopen it.');
+}
+
 $status = $_POST['status'] ?? $c['status'];
 $allowedStatuses = ['Pending', 'Assigned', 'In Progress', 'Resolved'];
 if (!in_array($status, $allowedStatuses, true)) {
